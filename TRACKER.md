@@ -4,7 +4,7 @@ Single source of truth for project status, decisions, and next steps. Read this 
 
 ## Current phase
 
-**Bug hardening + MongoDB migration are committed and deployed.** Cloud Run revision `github-readmestats-00005-tnh` serves the new code with MongoDB caching, verified live (MISS → fetch → upsert → HIT). Commit `461225e` on `main` holds all changes. The frontend build was not redeployed (Firebase CLI is not installed).
+**Bug hardening + MongoDB migration + stale-while-revalidate are committed, deployed, and pushed.** Cloud Run revision `github-readmestats-00006-pmv` serves cards with stale-while-revalidate caching (stale served instantly on Cloud Run, background refresh verified landing in MongoDB), and the frontend editor fixes are live on Firebase Hosting.
 
 ## Session log
 
@@ -60,9 +60,22 @@ Single source of truth for project status, decisions, and next steps. Read this 
 - Cloud Run logs: `MongoDB cache connected.` → `Cache MISS` → `Cache updated` → `Cache HIT`.
 - Both service URLs verified (`71957385499.asia-south1.run.app` and `dttkjkvgua-el.a.run.app`).
 
-#### Not deployed
+#### Frontend + push (done, same day)
 
-- Frontend (editor fixes) — Firebase CLI is not installed; the cards themselves are backend-rendered and live.
+- Frontend deployed to Firebase Hosting `github-readme-stats-v2.web.app` (bundle `index-DJtzL76g.js` verified live). Code pushed to `origin/main`; CI bumped to Node 22 for `mongodb@7` (requires Node ≥20.19).
+
+### 2026-12-16 — Stale-while-revalidate for cards
+
+**Problem:** when a cache entry passed its 6h TTL, the card request blocked on a live GitHub fetch (~1–3s+). GitHub's Camo proxy could time out, leaving a broken image on the profile until a manual refresh.
+
+**Fix (`backend/services/statsService.js`):**
+- Fresh (< TTL): serve from cache.
+- Stale (≥ TTL, entry exists): serve stale immediately and refresh in the background; concurrent refreshes deduped per user; 60s cooldown after a failed refresh.
+- Miss (no entry): fetch live (deduped) — nothing to serve yet.
+- Stale card responses use `Cache-Control: max-age=60` so Camo revalidates quickly and picks up refreshed data instead of holding the stale card for 2h. Fresh responses keep `max-age=7200`.
+- New shared reader `getCacheEntry()` returns data + age + freshness in one Mongo read.
+
+**Proof:** backend tests **44/44**; local E2E against real Atlas + GitHub (stale `octocat` served fast, Mongo updated by background refresh, next hit `FRESH`); Mermaid **2 passed, 0 failed**. Deployed as image `swr-20261216` → Cloud Run revision `00006-pmv`. Live test on `pkbros` (entry aged to 7h): stale served in **150ms warm**, background refresh completed on Cloud Run (logs: `Cache STALE` → `Background refresh started` → `Cache updated` → `Background refresh complete`), next request `FRESH` at 49ms. Commit `3bc1124`.
 
 ## Decisions log (append-only)
 
