@@ -75,10 +75,16 @@ function withTimeout(promise, message) {
 }
 
 /**
- * Gets cached stats for a username if it exists and is fresh.
- * Returns null if cache miss, expired, caching is disabled, or on error.
+ * Reads the raw cache entry for a username, whatever its age.
+ * Returns { data, fetchedAt, ageHours, isFresh } or null when there is no
+ * usable entry (miss, caching disabled, or on error).
+ *
+ * This is what makes stale-while-revalidate possible: callers can serve
+ * `data` immediately when it is stale and refresh it in the background,
+ * instead of blocking the response on a live GitHub fetch (which is slow
+ * enough to time out GitHub's Camo image proxy).
  */
-async function getCachedStats(username) {
+async function getCacheEntry(username) {
   if (!MONGODB_URI) return null;
 
   const normalizedUsername = normalizeUsername(username);
@@ -92,22 +98,20 @@ async function getCachedStats(username) {
       "Database query timed out",
     );
 
-    if (!doc || !doc.fetchedAt) return null;
+    if (!doc || !doc.fetchedAt || !doc.data) return null;
 
-    const ageInHours =
-      (Date.now() - new Date(doc.fetchedAt).getTime()) / (1000 * 60 * 60);
+    const fetchedAt = new Date(doc.fetchedAt);
+    const ageMs = Date.now() - fetchedAt.getTime();
+    if (!Number.isFinite(ageMs) || ageMs < 0) return null;
 
-    if (ageInHours < CACHE_TTL_HOURS) {
-      console.log(
-        `Cache HIT for user: ${normalizedUsername} (Age: ${ageInHours.toFixed(2)}h)`,
-      );
-      return doc.data;
-    }
+    const ageHours = ageMs / (1000 * 60 * 60);
 
-    console.log(
-      `Cache EXPIRED for user: ${normalizedUsername} (Age: ${ageInHours.toFixed(2)}h)`,
-    );
-    return null;
+    return {
+      data: doc.data,
+      fetchedAt,
+      ageHours,
+      isFresh: ageHours < CACHE_TTL_HOURS,
+    };
   } catch (error) {
     console.error(
       `MongoDB cache read failed for ${normalizedUsername}:`,
@@ -115,6 +119,29 @@ async function getCachedStats(username) {
     );
     return null; // Fallback to live fetch
   }
+}
+
+/**
+ * Gets cached stats for a username if it exists and is fresh.
+ * Returns null if cache miss, expired, caching is disabled, or on error.
+ */
+async function getCachedStats(username) {
+  const entry = await getCacheEntry(username);
+  if (!entry) return null;
+
+  const normalizedUsername = normalizeUsername(username);
+
+  if (entry.isFresh) {
+    console.log(
+      `Cache HIT for user: ${normalizedUsername} (Age: ${entry.ageHours.toFixed(2)}h)`,
+    );
+    return entry.data;
+  }
+
+  console.log(
+    `Cache EXPIRED for user: ${normalizedUsername} (Age: ${entry.ageHours.toFixed(2)}h)`,
+  );
+  return null;
 }
 
 /**
@@ -161,27 +188,11 @@ async function getStaleCachedStats(username) {
   if (!MONGODB_URI) return null;
 
   const normalizedUsername = normalizeUsername(username);
+  const entry = await getCacheEntry(username);
+  if (!entry) return null;
 
-  try {
-    const coll = await getCollection();
-    if (!coll) return null;
-
-    const doc = await withTimeout(
-      coll.findOne({ username: normalizedUsername }),
-      "Database query timed out",
-    );
-
-    if (!doc) return null;
-
-    console.log(`Serving STALE cache fallback for user: ${normalizedUsername}`);
-    return doc.data;
-  } catch (error) {
-    console.error(
-      `MongoDB stale cache lookup failed for ${normalizedUsername}:`,
-      error.message,
-    );
-    return null;
-  }
+  console.log(`Serving STALE cache fallback for user: ${normalizedUsername}`);
+  return entry.data;
 }
 
 /**
@@ -197,6 +208,7 @@ async function closeCache() {
 }
 
 module.exports = {
+  getCacheEntry,
   getCachedStats,
   getStaleCachedStats,
   setCachedStats,

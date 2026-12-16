@@ -41,7 +41,7 @@ The backend is a stateless Express.js application designed to quickly serve dyna
 **Key Modules:**
 *   **Routing (`routes/card.js`, `routes/stats.js`)**: Maps URLs like `/api/card/2?username=octocat` to specific card templates and data requirements.
 *   **GitHub Service (`services/github.js`)**: Executes precise GraphQL queries to fetch only the necessary data (stars, commits, languages) to minimize payload size and API cost.
-*   **Cache Layer (`services/cache.js`)**: Interfaces with MongoDB. It implements a stale-while-revalidate pattern or standard TTL (Time To Live) to ensure GitHub API rate limits (5,000 req/hr) are never breached.
+*   **Cache Layer (`services/cache.js` + `services/statsService.js`)**: Interfaces with MongoDB. It implements stale-while-revalidate: fresh entries are served from cache, stale entries are served immediately while a background refresh updates MongoDB (deduplicated per user, with a failure cooldown), and only cache misses block on GitHub. The TTL ensures GitHub API rate limits (5,000 req/hr) are never breached, and stale card responses carry a short `Cache-Control` max-age so Camo revalidates quickly.
 *   **Renderer (`services/renderer.js`)**: Parses raw SVG templates from the `templates/` directory and injects dynamic data, colors, and text into the XML structure before sending the final `image/svg+xml` response.
 
 ### 2.2 Frontend (Live Customizer)

@@ -52,8 +52,8 @@ Add dynamic cards directly to your GitHub profile `README.md` by pasting the HTM
 ## How It Works
 
 1. **Request**: GitHub's image proxy (Camo) or a browser requests `/api/card/:cardId?username=yourname`.
-2. **Cache Check**: The backend checks MongoDB for cached stats (6-hour default TTL, configurable).
-3. **API Fetch**: On a cache miss, stats are fetched from GitHub's GraphQL API, stored in MongoDB, and rendered into SVG card templates.
+2. **Cache Check**: The backend checks MongoDB for cached stats (6-hour default TTL, configurable) using stale-while-revalidate: fresh entries are served from cache, stale entries are served immediately while fresh stats load in the background, and only never-cached users wait for a live fetch. This keeps GitHub's Camo image proxy from timing out on slow refreshes.
+3. **API Fetch**: On a cache miss (or in the background for a stale entry), stats are fetched from GitHub's GraphQL API, stored in MongoDB, and rendered into SVG card templates.
 4. **Rate Limit Fallback**: If GitHub's API rate limit is reached, the backend serves the last cached snapshot from the database (or a cooldown SVG card for new users).
 
 ---

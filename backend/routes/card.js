@@ -1,12 +1,8 @@
 const express = require("express");
 const router = express.Router();
-const { fetchGithubStats } = require("../services/github");
 const { renderCard, escapeXml } = require("../services/renderer");
-const {
-  getCachedStats,
-  getStaleCachedStats,
-  setCachedStats,
-} = require("../services/cache");
+const { getStaleCachedStats } = require("../services/cache");
+const { resolveStats } = require("../services/statsService");
 
 // Helper to generate a neon-themed error SVG
 function renderErrorSvg(message) {
@@ -70,26 +66,28 @@ router.get("/:cardId", async (req, res) => {
   }
 
   try {
-    // 1. Try to read from MongoDB cache
-    let statsData = await getCachedStats(username);
+    // Stale-while-revalidate: fresh data is served from cache, stale data is
+    // served immediately while a live refresh runs in the background, and
+    // only a never-cached user blocks on GitHub. This keeps Camo (which has
+    // a short fetch timeout) well away from slow live fetches.
+    const { data: statsData, source } = await resolveStats(username);
 
-    // 2. If cache miss, fetch live from GitHub and cache the result
-    if (!statsData) {
-      console.log(`Cache MISS for user: ${username}. Fetching live...`);
-      statsData = await fetchGithubStats(username);
-      await setCachedStats(username, statsData);
-    }
     // Parse all extra query parameters as overrides
     const { username: _, ...overrides } = req.query;
 
     // Render SVG
     const svg = renderCard(cardId, statsData, overrides);
 
-    // 4. Send response with headers
+    // Send response with headers. Stale responses get a short max-age so
+    // Camo revalidates soon and picks up the refreshed data, instead of
+    // holding the stale card for the full 2 hours.
     res.setHeader("Content-Type", "image/svg+xml");
+    res.setHeader("X-Cache", source.toUpperCase());
     res.setHeader(
       "Cache-Control",
-      "public, max-age=7200, stale-while-revalidate=3600",
+      source === "stale"
+        ? "public, max-age=60, stale-while-revalidate=300"
+        : "public, max-age=7200, stale-while-revalidate=3600",
     );
     res.send(svg);
   } catch (error) {

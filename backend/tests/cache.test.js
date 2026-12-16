@@ -19,6 +19,10 @@ describe("MongoDB cache (disabled without MONGODB_URI)", () => {
     assert.strictEqual(await cache.getStaleCachedStats("octocat"), null);
   });
 
+  test("getCacheEntry returns null when caching is disabled", async () => {
+    assert.strictEqual(await cache.getCacheEntry("octocat"), null);
+  });
+
   test("setCachedStats is a no-op when caching is disabled", async () => {
     await assert.doesNotReject(() =>
       cache.setCachedStats("octocat", { repos: 1 }),

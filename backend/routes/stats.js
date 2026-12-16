@@ -1,7 +1,6 @@
 const express = require("express");
 const router = express.Router();
-const { fetchGithubStats } = require("../services/github");
-const { getCachedStats, setCachedStats } = require("../services/cache");
+const { resolveStats } = require("../services/statsService");
 
 // GET /api/stats/:username
 router.get("/:username", async (req, res) => {
@@ -12,16 +11,11 @@ router.get("/:username", async (req, res) => {
   }
 
   try {
-    // 1. Try to read from MongoDB cache
-    let statsData = await getCachedStats(username);
+    // Stale-while-revalidate (see services/statsService.js): stale stats are
+    // returned immediately while fresh ones load in the background.
+    const { data: statsData, source } = await resolveStats(username);
 
-    // 2. If cache miss, fetch live from GitHub and cache the result
-    if (!statsData) {
-      console.log(`Cache MISS for user: ${username}. Fetching live...`);
-      statsData = await fetchGithubStats(username);
-      await setCachedStats(username, statsData);
-    }
-
+    res.setHeader("X-Cache", source.toUpperCase());
     res.json(statsData);
   } catch (error) {
     res
